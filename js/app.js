@@ -1,5 +1,5 @@
 import { LESSONS, START_ID } from "../data/lessons.js";
-import { LISTEN, matchesAccepted } from "../data/listen.js";
+import { LISTEN, classifySpeech } from "../data/listen.js";
 import { createConversation } from "./engine.js";
 import { createThreeTeacher } from "./character-threejs.js";
 
@@ -48,22 +48,19 @@ function playAudio(step) {
 }
 
 
-// Dua listening: Web Speech API, bn-BD. Transcript checked in memory only;
-// never saved, sent, or logged by our code. Tap always works as fallback.
-//
-// Bug fix (v2): a recognition error/end must NOT jump straight to the dua.
-// She keeps visibly listening for the full window: transient errors retry,
-// permission/service blocks simply wait, and only a match, the timeout, or
-// a tap ends the listening state.
+// Listening: Web Speech API, bn-BD. Transcript checked in memory only;
+// never saved, sent, or logged by our code. NO tap fallback/advance:
+// she listens the full capped window (flower pulses), transient errors
+// retry, permission/service blocks simply wait, and the brain then
+// prompts/reteaches/moves on by itself. Progress is never gated.
 let activeRecognition = null;
 let cancelActiveListen = null;
 let micRequestPending = false;
 let micRequested = false;
 
-// Ask for microphone permission inside the tap gesture, before the dua
-// question plays. Tracks are stopped immediately; recognition opens its
-// own session after the question. Denied/unavailable is fine: she still
-// asks, waits, and tap remains the fallback. No text, no scolding.
+// Only used if autoplay was blocked and a parent taps once to start:
+// ask mic permission in that gesture, stop tracks immediately.
+// Denied/unavailable is fine: she still speaks, waits, and moves on.
 async function requestMicPermission() {
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
@@ -85,7 +82,8 @@ function listenFor(step) {
     let retryTimer = null;
     document.body.classList.add("listening");
 
-    const finish = (matched) => {
+    let bestText = "";
+    const finish = () => {
       if (done) return;
       done = true;
       clearTimeout(timer);
@@ -96,14 +94,14 @@ function listenFor(step) {
         try { activeRecognition.abort(); } catch (err) {}
         activeRecognition = null;
       }
-      resolve(!!matched);
+      resolve({ state: classifySpeech(bestText, step && step.listenTarget) });
     };
-    const cancel = () => finish(false);
+    const cancel = () => finish();
     cancelActiveListen = cancel;
-    // The full listening window: only this timer (or match/tap) ends it.
-    const timer = setTimeout(() => finish(false), timeoutMs);
+    // Full capped window: only this timer or a correct answer ends it.
+    const timer = setTimeout(finish, timeoutMs);
 
-    if (!Recognition) return; // unsupported: wait visibly, tap still works
+    if (!Recognition) return; // unsupported: wait visibly, then move on
 
     const scheduleRetry = () => {
       if (done || blocked) return;
@@ -128,7 +126,7 @@ function listenFor(step) {
         attemptOver = true;
         if (activeRecognition === rec) activeRecognition = null;
         if (errorName === "not-allowed" || errorName === "service-not-allowed") {
-          blocked = true; // wait out the window quietly; tap still works
+          blocked = true; // wait out the window quietly, then move on
           return;
         }
         scheduleRetry();
@@ -137,7 +135,11 @@ function listenFor(step) {
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const result = event.results[i];
           for (let j = 0; j < result.length; j++) {
-            if (matchesAccepted(result[j].transcript)) { finish(true); return; }
+            const text = result[j].transcript || "";
+            if (text.length > bestText.length) bestText = text;
+            if (classifySpeech(text, step && step.listenTarget) === "correct") {
+              bestText = text; finish(); return;
+            }
           }
         }
       };
@@ -170,18 +172,12 @@ const conversation = createConversation({
 });
 
 async function handleTap() {
-  if (micRequestPending) return;
-  // Earliest possible: the very first tap asks mic permission (parent
-  // allows once; Chrome remembers for this site afterwards). If this tap
-  // advances toward the dua, wait for the answer first; otherwise let
-  // salaam play while the prompt is answered.
-  if (!micRequested) {
+  // Child tap = stars only, never advance. Only if the browser blocked
+  // autoplay does one parent tap also unlock sound + microphone.
+  if (conversation.mode === "autoplay-pending" && !micRequested) {
     micRequested = true;
-    const pending = requestMicPermission();
-    if (conversation.mode === "waiting") {
-      micRequestPending = true;
-      try { await pending; } finally { micRequestPending = false; }
-    }
+    micRequestPending = true;
+    try { await requestMicPermission(); } finally { micRequestPending = false; }
   }
   conversation.tap();
 }
@@ -191,6 +187,6 @@ document.getElementById("tapBtn").addEventListener("click", (e) => {
   handleTap();
 });
 
-// Opening: salaam, then how-are-you without tap.
-// If sound is blocked, she keeps waving and the first tap plays it.
+// Opening: salaam by herself, then she listens for the reply.
+// If sound is blocked, she keeps waving; one parent tap starts her.
 setTimeout(() => conversation.start(), 350);
