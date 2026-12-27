@@ -1,0 +1,74 @@
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: linear-gradient(180deg, #fff1f7 0%, #f6e9ff 60%, #fde7ef 100%);
+    font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans Bengali", sans-serif;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Picture classroom: one detailed static illustration, softened
+     with a pale wash so the teacher stays clear in the middle. */
+  #bg {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background:
+      linear-gradient(180deg, rgba(255,248,251,0.10) 0%, rgba(255,248,251,0) 40%, rgba(255,240,246,0.12) 100%),
+      url(../assets/classroom-bg.webp) center 42% / cover no-repeat,
+      linear-gradient(180deg, #fff7fa 0%, #fdeef5 55%, #f6dcc0 100%);
+  }
+
+  canvas {
+    position: fixed;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    outline: none;
+    cursor: pointer;
+  }
+  /* One big flower button for little fingers: bottom center,
+     gently pulsing while she waits for the next tap. */
+  #tapBtn {
+    position: fixed;
+    left: 50%;
+    bottom: calc(66px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+    transform: translateX(-50%);
+    z-index: 3;
+    width: clamp(88px, 24vw, 112px);
+    height: clamp(88px, 24vw, 112px);
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    filter: drop-shadow(0 5px 12px rgba(163, 40, 127, 0.28));
+  }
+  /* Pulse the flower itself; the tap target stays still. */
+  #tapBtn svg { animation: flowerPulse 1.8s ease-in-out infinite; }
+  #tapBtn:active svg { animation: none; transform: scale(0.92); }
+  body.speaking #tapBtn { opacity: 0.75; }
+  body.speaking #tapBtn svg { animation: none; }
+  body.listening #tapBtn svg { animation: flowerPulse 0.9s ease-in-out infinite; }
+  @keyframes flowerPulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.07); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #tapBtn svg { animation: none; }
+  }
+  #tapBtn::before {
+    content: "";
+    position: absolute;
+    inset: -14%;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0) 68%);
+  }
+  #tapBtn svg { position: relative; display: block; width: 100%; height: 100%; }
+
