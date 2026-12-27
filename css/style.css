@@ -63,3 +63,39 @@
   }
   @keyframes listenDot { 0%,100% { transform: scale(1); opacity:.75; } 50% { transform: scale(1.25); opacity:1; } }
   @media (prefers-reduced-motion: reduce) { body.listening::after { animation: none; } }
+
+  /* Listening glow: soft pulsing light around the teacher, no text. */
+  body.listening::before {
+    content: ""; position: fixed; left: 50%; top: 46%;
+    width: 72vmin; height: 72vmin; margin: -36vmin 0 0 -36vmin;
+    border-radius: 50%; pointer-events: none; z-index: 1;
+    background: radial-gradient(circle, rgba(255,214,235,0.0) 42%,
+      rgba(239,111,174,0.20) 62%, rgba(239,111,174,0.0) 74%);
+    animation: listenGlow 1.6s ease-in-out infinite;
+  }
+  @keyframes listenGlow { 0%,100%{transform:scale(1);opacity:.65} 50%{transform:scale(1.07);opacity:1} }
+
+  /* Night mode (update-01): same classroom + teacher, soft deep-blue
+     wash, moon and small stars, warm gentle light. Overlay only —
+     approved day look and composition are untouched. */
+  #night {
+    position: fixed; inset: 0; pointer-events: none; z-index: 1;
+    opacity: 0; transition: opacity 2.5s ease;
+    background:
+      radial-gradient(circle at 82% 13%, rgba(255,246,200,0.95) 0 26px, rgba(255,240,180,0.35) 27px 44px, rgba(255,240,180,0) 62px),
+      radial-gradient(circle at 12% 10%, #fff 0 1.6px, transparent 2.6px),
+      radial-gradient(circle at 26% 18%, #fff 0 1.3px, transparent 2.3px),
+      radial-gradient(circle at 44% 8%,  #fff 0 1.5px, transparent 2.5px),
+      radial-gradient(circle at 60% 16%, #fff 0 1.2px, transparent 2.2px),
+      radial-gradient(circle at 70% 26%, #fff 0 1.4px, transparent 2.4px),
+      radial-gradient(circle at 90% 30%, #fff 0 1.2px, transparent 2.2px),
+      radial-gradient(circle at 18% 30%, #fff 0 1.1px, transparent 2.1px),
+      radial-gradient(ellipse at 50% 78%, rgba(255,190,120,0.20), rgba(255,190,120,0) 55%),
+      linear-gradient(180deg, rgba(18,24,74,0.52) 0%, rgba(28,32,86,0.42) 45%, rgba(40,30,80,0.46) 100%);
+  }
+  body.night #night { opacity: 1; }
+  body.night { background: linear-gradient(180deg,#141a4d 0%,#232060 60%,#2c2158 100%); }
+  @media (prefers-reduced-motion: reduce) {
+    body.listening::before { animation: none; }
+    #night { transition: none; }
+  }

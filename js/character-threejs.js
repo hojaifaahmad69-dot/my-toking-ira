@@ -567,6 +567,21 @@ function targetFor(state, p, t) {
     T.squash = 1 + (jump.squash - 1) * motionScale;
     T.lean = sway * 0.035;
     T.twist = Math.sin(p * 2.6) * 0.05;
+  } else if (state === 'listen') {
+    /* Visibly listening: lean in, head tilted, closed-mouth smile,
+       soft slow sway, hands gently forward. Distinct from speaking. */
+    T.liftL = 0.42 + Math.sin(p * 1.6) * 0.03;
+    T.liftR = 0.42 + Math.cos(p * 1.6) * 0.03;
+    T.fwdL = -0.42; T.fwdR = -0.42;
+    T.elbXL = -0.55; T.elbXR = -0.55;
+    T.headX = 0.16 + Math.sin(p * 1.1) * 0.02;
+    T.headY = Math.sin(p * 0.5) * 0.05;
+    T.headZ = 0.13 + Math.sin(p * 0.9) * 0.02;
+    T.mouth = 0;
+    T.rootX = Math.sin(p * 0.8) * 0.015;
+    T.rootY = 0.012 + Math.sin(p * 1.6) * 0.006;
+    T.lean = 0.045;
+    T.twist = 0.02;
   }
   return T;
 }
@@ -645,7 +660,7 @@ function startAttractClap() {
   blendTime = 0;
 }
 
-const EVENT_POSES = { greet: 'salaam', talk: 'talk', praise: 'celebrate', idle: 'idle', listen: 'idle' };
+const EVENT_POSES = { greet: 'salaam', talk: 'talk', praise: 'celebrate', idle: 'idle', listen: 'listen' };
 
 /* Input: tap = next action, drag = rotate, scroll/pinch = zoom */
 const canvas = renderer.domElement;
@@ -906,7 +921,7 @@ requestAnimationFrame(loop);
 return {
   onEvent(event, step) {
     if (event === 'idle-attract') { startAttractClap(); return; }
-    const hint = event === 'listen' ? 'idle' : (step && step.poseHint);
+    const hint = event === 'listen' ? 'listen' : (step && step.poseHint);
     setPose(hint || EVENT_POSES[event] || 'idle');
   },
   setSpeaking(value) { speaking = !!value; },

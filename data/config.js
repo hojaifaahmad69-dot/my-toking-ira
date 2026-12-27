@@ -1,14 +1,15 @@
+// Kids app update-01 (2026-12-27)
 // ============================================================
 // RECAP / REVERT SWITCHES — change ONLY here, then upload this
 // one file (data/config.js) to GitHub. true = on, false = off.
-// Current requested defaults: loop ON, button HIDDEN, salaam FIRST.
+// Defaults: loop ON, button HIDDEN, salaam FIRST, night mode ON.
 // ============================================================
 export const CONFIG = {
-  // true: whole script loops forever. false: stops at end (revert loop).
-  loopScript: true,
-  // false: flower button hidden. true: flower button shown again (revert hide).
-  showFlowerButton: false,
-  // true: salaam preloaded, first audible line, mic only after salaam.
-  // false: old startup (350ms delay, no salaam preload) (revert salaam-first).
-  salaamFirst: true,
+  update: "update-01",
+  loopScript: true,        // false: stops at end (revert loop)
+  showFlowerButton: false, // true: flower button shown (revert hide)
+  salaamFirst: true,       // false: old startup (revert salaam-first)
+  nightMode: true,         // false: always day classroom (revert night)
+  nightStartHour: 18,      // 6 PM
+  nightEndHour: 6,         // 6 AM
 };

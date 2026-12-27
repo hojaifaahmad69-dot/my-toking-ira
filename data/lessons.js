@@ -1,62 +1,99 @@
-// Lessons data — character-agnostic. No line is rendered as text on screen.
-// NO child tap is ever needed: every step moves by voice, listening,
-// or a capped timeout. No visible button; a small dot shows listening.
+// Lessons data — character-agnostic. No line is rendered as text.
+// NO child tap is ever needed: voice, listening, or timeout only.
+//
+// ONE uniform template for every teach item (salaam giving, salaam
+// reply, every dua), so behaviour can never drift between items:
+//   teach -> quiet 10s listen
+//     correct / close / partial / ANY child speech attempt
+//       -> "মাশাল্লাহ" + teacher gently repeats the correct line
+//     only true silence
+//       -> "আবার চেষ্টা করো" + ask again -> quiet 10s listen
+//         attempt -> praise + repeat
+//         still silent -> "আচ্ছা, আমি বলে দিচ্ছি" + teacher tells it
+//   Never scolds, never stuck, progress never gated on recognition.
+// Common lines (mashallah / retry / self-tell) are single shared
+// audio files reused by every item.
 export const START_ID = "salaam";
 
+const LISTEN_MS = 10000;
+const BRIEF_MS = 4000;
+
+function teachItem({ id, target, teachLine, teachAudio, askLine, askAudio,
+                     repeatLine, repeatAudio, next, endPauseMs = 800 }) {
+  return [
+    { id: `${id}-teach`, type: "teach", line: teachLine, audio: teachAudio,
+      event: "talk", poseHint: "talk", listen: true, listenTarget: target,
+      attempt: 1, listenTimeoutMs: LISTEN_MS,
+      onCorrect: `${id}-praise`, onAttempt: `${id}-praise`,
+      onSilent: `${id}-retry` },
+    { id: `${id}-retry`, type: "prompt", line: "আবার চেষ্টা করো।",
+      audio: "audio/retry.mp3", event: "talk", poseHint: "talk",
+      pauseAfterMs: 250, next: `${id}-ask` },
+    { id: `${id}-ask`, type: "prompt", line: askLine, audio: askAudio,
+      event: "talk", poseHint: "talk", listen: true, listenTarget: target,
+      attempt: 2, listenTimeoutMs: LISTEN_MS,
+      onCorrect: `${id}-praise`, onAttempt: `${id}-praise`,
+      onSilent: `${id}-self` },
+    { id: `${id}-praise`, type: "praise", line: "মাশাল্লাহ!",
+      audio: "audio/mashallah.mp3", event: "praise", poseHint: "celebrate",
+      stars: 8, pauseAfterMs: 300, next: `${id}-repeat` },
+    { id: `${id}-self`, type: "reteach", line: "আচ্ছা, আমি বলে দিচ্ছি।",
+      audio: "audio/self-tell.mp3", event: "talk", poseHint: "talk",
+      pauseAfterMs: 250, next: `${id}-repeat` },
+    { id: `${id}-repeat`, type: "repeat", line: repeatLine, audio: repeatAudio,
+      event: "talk", poseHint: "talk", pauseAfterMs: endPauseMs, next },
+  ];
+}
+
 export const LESSONS = [
-  // 1) Beautiful salaam, then listen for the reply.
-  { id: "salaam", type: "greeting", line: "আসসালামু আলাইকুম!", audio: "audio/salaam.mp3", event: "greet", poseHint: "salaam",
-    listen: true, listenTarget: "salaam-reply", attempt: 1, listenTimeoutMs: 6000,
-    onCorrect: "salaam-praise", onSilent: "salaam-prompt",
-    onPartial: "salaam-reteach", onWrong: "salaam-reteach" },
-  { id: "salaam-prompt", type: "prompt", line: "সালামের উত্তরে বলতে হয়, ওয়া আলাইকুমুস সালাম। বলো তো, ওয়া আলাইকুমুস সালাম।", audio: "audio/salaam-prompt.mp3", event: "talk", poseHint: "talk",
-    listen: true, listenTarget: "salaam-reply", attempt: 2, listenTimeoutMs: 7000,
-    onCorrect: "salaam-praise", onSilent: "salaam-cannot", onLongSilence: "salaam-cannot",
-    onPartial: "salaam-cannot", onWrong: "salaam-cannot" },
-  { id: "salaam-reteach", type: "reteach", line: "খুব ভালো চেষ্টা করেছো। সালামের উত্তরে বলতে হয়, ওয়া আলাইকুমুস সালাম। বলো তো, ওয়া আলাইকুমুস সালাম।", audio: "audio/salaam-reteach.mp3", event: "talk", poseHint: "talk",
-    listen: true, listenTarget: "salaam-reply", attempt: 2, listenTimeoutMs: 7000,
-    onCorrect: "salaam-praise", onSilent: "give-salaam", onLongSilence: "give-salaam",
-    onPartial: "give-salaam", onWrong: "give-salaam" },
-  { id: "salaam-cannot", type: "reteach", line: "আচ্ছা, আমি আবার বলে দিচ্ছি। ওয়া আলাইকুমুস সালাম।", audio: "audio/salaam-cannot.mp3", event: "talk", poseHint: "talk",
-    pauseAfterMs: 700, next: "give-salaam" },
-  { id: "salaam-praise", type: "praise", line: "মাশাল্লাহ! তুমি সালামের উত্তর দিয়েছো।", audio: "audio/salaam-praise.mp3", event: "praise", poseHint: "celebrate", stars: 8,
-    pauseAfterMs: 600, next: "give-salaam" },
+  { id: "salaam", type: "greeting", line: "আসসালামু আলাইকুম!",
+    audio: "audio/salaam.mp3", event: "greet", poseHint: "salaam",
+    listen: true, listenAny: true, listenTimeoutMs: BRIEF_MS,
+    onCorrect: "how-are-you", onAttempt: "how-are-you", onSilent: "how-are-you" },
+  { id: "how-are-you", type: "talk", line: "তুমি কেমন আছো?",
+    audio: "audio/how-are-you.mp3", event: "talk", poseHint: "talk",
+    listen: true, listenAny: true, listenTimeoutMs: BRIEF_MS,
+    onCorrect: "glad", onAttempt: "glad", onSilent: "glad" },
+  { id: "glad", type: "talk",
+    line: "আলহামদুলিল্লাহ! তোমাকে দেখে আমার খুব ভালো লাগছে।",
+    audio: "audio/glad.mp3", event: "talk", poseHint: "talk",
+    pauseAfterMs: 500, next: "play-with-me" },
+  { id: "play-with-me", type: "talk", line: "তুমি কি আমার সঙ্গে খেলবে?",
+    audio: "audio/play-with-me.mp3", event: "talk", poseHint: "talk",
+    listen: true, listenAny: true, listenTimeoutMs: BRIEF_MS,
+    onCorrect: "good-child", onAttempt: "good-child", onSilent: "good-child" },
+  { id: "good-child", type: "talk", line: "তুমি খুব ভালো বাচ্চা।",
+    audio: "audio/good-child.mp3", event: "talk", poseHint: "talk",
+    pauseAfterMs: 500, next: "fun-learn" },
+  { id: "fun-learn", type: "talk", line: "আজ আমরা মজা করে শিখব।",
+    audio: "audio/fun-learn.mp3", event: "talk", poseHint: "talk",
+    pauseAfterMs: 500, next: "lets-learn" },
+  { id: "lets-learn", type: "talk", line: "চলো, আমরা কিছু শিখি।",
+    audio: "audio/lets-learn.mp3", event: "talk", poseHint: "talk",
+    pauseAfterMs: 600, next: "give-salaam-teach" },
 
-  // 2) Teach giving salaam to elders, then listen.
-  { id: "give-salaam", type: "habit", line: "বড়দেরকে সালাম দিতে হয়। সালাম দিতে হয় এভাবে, আসসালামু আলাইকুম। বলো তো, আসসালামু আলাইকুম।", audio: "audio/give-salaam.mp3", event: "talk", poseHint: "talk",
-    listen: true, listenTarget: "give-salaam", attempt: 1, listenTimeoutMs: 6000,
-    onCorrect: "give-salaam-praise", onSilent: "give-salaam-prompt",
-    onPartial: "give-salaam-reteach", onWrong: "give-salaam-reteach" },
-  { id: "give-salaam-prompt", type: "prompt", line: "বলো তো, আসসালামু আলাইকুম।", audio: "audio/give-salaam-prompt.mp3", event: "talk", poseHint: "talk",
-    listen: true, listenTarget: "give-salaam", attempt: 2, listenTimeoutMs: 7000,
-    onCorrect: "give-salaam-praise", onSilent: "give-salaam-cannot", onLongSilence: "give-salaam-cannot",
-    onPartial: "give-salaam-cannot", onWrong: "give-salaam-cannot" },
-  { id: "give-salaam-reteach", type: "reteach", line: "খুব ভালো চেষ্টা করেছো। আচ্ছা, আমি আবার বলে দিচ্ছি। আসসালামু আলাইকুম।", audio: "audio/give-salaam-reteach.mp3", event: "talk", poseHint: "talk",
-    listen: true, listenTarget: "give-salaam", attempt: 2, listenTimeoutMs: 7000,
-    onCorrect: "give-salaam-praise", onSilent: "dua-teach", onLongSilence: "dua-teach",
-    onPartial: "dua-teach", onWrong: "dua-teach" },
-  { id: "give-salaam-cannot", type: "reteach", line: "আচ্ছা, আমি আবার বলে দিচ্ছি। আসসালামু আলাইকুম।", audio: "audio/give-salaam-cannot.mp3", event: "talk", poseHint: "talk",
-    pauseAfterMs: 700, next: "dua-teach" },
-  { id: "give-salaam-praise", type: "praise", line: "মাশাল্লাহ!", audio: "audio/mashallah.mp3", event: "praise", poseHint: "celebrate", stars: 8,
-    pauseAfterMs: 600, next: "dua-teach" },
-
-  // 3) Eating dua — exact approved wording, teach first, then listen.
-  { id: "dua-teach", type: "dua", line: "খাবারের শুরুতে বিসমিল্লাহ পড়তে হয়। বলো, বিসমিল্লাহ।", audio: "audio/eating-dua.mp3", event: "talk", poseHint: "talk",
-    listen: true, listenTarget: "bismillah", attempt: 1, listenTimeoutMs: 6000,
-    onCorrect: "dua-praise", onSilent: "say-dua",
-    onPartial: "dua-reteach", onWrong: "dua-reteach" },
-  { id: "say-dua", type: "prompt", line: "বলো, বিসমিল্লাহ।", audio: "audio/say-dua.mp3", event: "talk", poseHint: "talk",
-    listen: true, listenTarget: "bismillah", attempt: 2, listenTimeoutMs: 8000,
-    onCorrect: "dua-praise", onSilent: "dua-cannot", onLongSilence: "dua-cannot",
-    onPartial: "dua-cannot", onWrong: "dua-cannot" },
-  { id: "dua-reteach", type: "reteach", line: "খুব ভালো চেষ্টা করেছো। আচ্ছা, আমি আবার বলে দিচ্ছি। বলো, বিসমিল্লাহ।", audio: "audio/dua-reteach.mp3", event: "talk", poseHint: "talk",
-    listen: true, listenTarget: "bismillah", attempt: 2, listenTimeoutMs: 8000,
-    onCorrect: "dua-praise", onSilent: "dua-cannot", onLongSilence: "dua-cannot",
-    onPartial: "dua-cannot", onWrong: "dua-cannot" },
-  { id: "dua-praise", type: "praise", line: "মাশাল্লাহ!", audio: "audio/mashallah.mp3", event: "praise", poseHint: "celebrate", stars: 8,
-    pauseAfterMs: 600, next: "bismillah" },
-  { id: "bismillah", type: "dua", line: "বিসমিল্লাহির রাহমানির রাহিম", audio: "audio/bismillah.mp3", event: "talk", poseHint: "talk",
-    pauseAfterMs: 3500, next: "salaam" },
-  { id: "dua-cannot", type: "dua", line: "আচ্ছা, আমি বলে দিচ্ছি। বিসমিল্লাহির রাহমানির রাহিম।", audio: "audio/dua-cannot.mp3", event: "talk", poseHint: "talk",
-    pauseAfterMs: 3500, next: "salaam" },
+  ...teachItem({
+    id: "give-salaam", target: "give-salaam",
+    teachLine: "কারো সঙ্গে দেখা হলে বলতে হয়, আসসালামু আলাইকুম। বলো, আসসালামু আলাইকুম।",
+    teachAudio: "audio/teach-give-salaam.mp3",
+    askLine: "বলো, আসসালামু আলাইকুম।", askAudio: "audio/ask-give-salaam.mp3",
+    repeatLine: "আসসালামু আলাইকুম।", repeatAudio: "audio/repeat-give-salaam.mp3",
+    next: "salaam-reply-teach",
+  }),
+  ...teachItem({
+    id: "salaam-reply", target: "salaam-reply",
+    teachLine: "সালামের উত্তরে বলতে হয়, ওয়া আলাইকুমুস সালাম। বলো, ওয়া আলাইকুমুস সালাম।",
+    teachAudio: "audio/teach-salaam-reply.mp3",
+    askLine: "বলো, ওয়া আলাইকুমুস সালাম।", askAudio: "audio/ask-salaam-reply.mp3",
+    repeatLine: "ওয়া আলাইকুমুস সালাম।", repeatAudio: "audio/repeat-salaam-reply.mp3",
+    next: "eating-dua-teach",
+  }),
+  ...teachItem({
+    id: "eating-dua", target: "bismillah",
+    teachLine: "খাবারের শুরুতে বিসমিল্লাহ পড়তে হয়। বলো, বিসমিল্লাহ।",
+    teachAudio: "audio/eating-dua.mp3",
+    askLine: "বলো, বিসমিল্লাহ।", askAudio: "audio/say-dua.mp3",
+    repeatLine: "বিসমিল্লাহির রাহমানির রাহিম।", repeatAudio: "audio/bismillah.mp3",
+    next: "salaam", endPauseMs: 3500,
+  }),
 ];
