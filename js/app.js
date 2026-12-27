@@ -2,6 +2,7 @@ import { LESSONS, START_ID } from "../data/lessons.js";
 import { LISTEN, classifySpeech } from "../data/listen.js";
 import { CONFIG } from "../data/config.js";
 import { createConversation } from "./engine.js";
+import { createSpeechGate, backgroundVolumeFor } from "./brain.js";
 import { createThreeTeacher } from "./character-threejs.js";
 
 const EMBEDDED = window.__EMBEDDED__ || null;
@@ -47,53 +48,86 @@ function preloadNext(step) {
   }
 }
 
-let teacherSpeaking = false;
-let lastTeacherLine = "";
+/* Update-02 strict gate: while teacher audio plays + 700ms grace
+   after, ALL recognition/VAD input is discarded. Listening can
+   never interrupt or be triggered by the teacher's own voice. */
+const gate = createSpeechGate(700);
+
+/* Very soft background sound: friendly-talk steps only, fades out
+   before listening, completely off while listening / dua teaching. */
+const bg = { audio: null, timer: null, target: 0 };
+function bgAudio() {
+  if (!bg.audio) {
+    bg.audio = new Audio("audio/bg-soft.mp3");
+    bg.audio.loop = true; bg.audio.preload = "auto"; bg.audio.volume = 0;
+  }
+  return bg.audio;
+}
+function fadeBackground(target, ms = 900) {
+  bg.target = target;
+  const a = bgAudio();
+  clearInterval(bg.timer);
+  if (target > 0) { const pr = a.play(); if (pr && pr.catch) pr.catch(() => {}); }
+  const from = a.volume, started = Date.now();
+  bg.timer = setInterval(() => {
+    const u = Math.min(1, (Date.now() - started) / ms);
+    a.volume = Math.max(0, Math.min(1, from + (target - from) * u));
+    if (u >= 1) {
+      clearInterval(bg.timer); bg.timer = null;
+      if (target === 0) { try { a.pause(); } catch (e) {} }
+    }
+  }, 60);
+}
+function backgroundForStep(step) {
+  fadeBackground(backgroundVolumeFor(step, CONFIG));
+}
 function playAudio(step) {
   return new Promise((resolve, reject) => {
     const audio = getAudio(step);
     try { audio.currentTime = 0; } catch (e) {}
-    teacherSpeaking = true;
-    lastTeacherLine = step.line || "";
+    gate.beginSpeaking();
+    backgroundForStep(step);
     let done = false, safety = null;
     const finish = () => {
       if (done) return;
-      done = true; clearTimeout(safety); teacherSpeaking = false; resolve();
+      done = true; clearTimeout(safety); gate.endSpeaking(); resolve();
     };
     audio.onended = finish;
     audio.onerror = () => {
       if (step.id === START_ID && !done) {
-        done = true; clearTimeout(safety); teacherSpeaking = false;
+        done = true; clearTimeout(safety); gate.endSpeaking();
         const e = new Error("audio not ready"); e.name = "NotAllowedError"; reject(e);
       } else finish();
     };
     let played;
-    try { played = audio.play(); } catch (err) { teacherSpeaking = false; reject(err); return; }
+    try { played = audio.play(); } catch (err) { gate.endSpeaking(); reject(err); return; }
     if (played && played.then) {
       played.then(() => {
         const secs = audio.duration && isFinite(audio.duration) ? audio.duration + 1.5 : 8;
         safety = setTimeout(finish, secs * 1000);
-      }).catch((err) => { teacherSpeaking = false; reject(err); });
+      }).catch((err) => { gate.endSpeaking(); reject(err); });
     } else safety = setTimeout(finish, 8000);
   });
 }
 
-/* ---------- Continuous microphone ----------
-   Recognition + mic stream turn ON ONCE at start and stay on for
-   the whole open-app session, so there is no recorder-start gap
-   after the teacher stops and no repeated mic-on beep. While the
-   teacher speaks, everything heard is gated out (her own voice is
-   never accepted); only the listening window accepts the child.
-   Voice-activity detection counts ANY child speech sound as an
-   attempt, even when the transcript is unclear. Nothing is saved
-   or logged. Mic stops when the tab hides/closes. If the browser
-   forcibly ends recognition, it restarts immediately. */
+/* ---------- Microphone (update-02) ----------
+   One getUserMedia stream for voice-activity, opened once.
+   Recognition is started once and kept alive across windows; it
+   is NEVER restarted during teacher speech (that was the mobile
+   beep / cut-off bug). If Chrome Android forcibly ends it, it is
+   restarted only when a listening window actually opens, with
+   backoff — so restarts/beeps are as rare as the browser allows.
+   Honest limit: Chrome may still force a restart (and its beep);
+   a native APK later removes that. While the teacher speaks and
+   for 700ms after, every result/VAD tick is discarded by the
+   gate. Nothing is saved or logged. Mic stops on hide/close. */
 const mic = {
   started: false, blocked: false, recognition: null, stream: null,
   analyser: null, starts: 0, restarts: 0, window: null, vadTimer: null,
+  needsRestart: false, restartBackoffMs: 350,
   noiseFloor: 0.012,
 };
-window.__kidsTest = { mic, isNightAt, CONFIG };
+window.__kidsTest = { mic, isNightAt, CONFIG, gate, bg };
 
 function startRecognition() {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -108,17 +142,14 @@ function startRecognition() {
   rec.maxAlternatives = 3;
   rec.onresult = (event) => {
     const w = mic.window;
-    if (!w || teacherSpeaking) return; // gate: teacher's own voice ignored
+    // Strict gate: speaking or grace period -> discard everything,
+    // including queued/late finals of the teacher's own voice.
+    if (!w || !gate.accepts()) return;
     for (let i = event.resultIndex; i < event.results.length; i++) {
       for (let j = 0; j < event.results[i].length; j++) {
         const text = event.results[i][j].transcript || "";
         if (!text.trim()) continue;
-        // A late final of the teacher's own line arriving just after
-        // she stops, with no child voice heard, is not the child.
-        if (!w.voiceHeard && Date.now() - w.openedAt < 700 &&
-            classifySpeech(text, w.step.listenTarget) !== "silent" &&
-            lastTeacherLine.includes(text.trim().slice(0, 12))) continue;
-        w.heardText = text.length > w.heardText.length ? text : w.heardText;
+        if (text.length > w.heardText.length) w.heardText = text;
         w.lastActivityAt = Date.now();
         if (w.step.listenTarget &&
             classifySpeech(text, w.step.listenTarget) === "correct") w.correct = true;
@@ -132,12 +163,21 @@ function startRecognition() {
   };
   rec.onend = () => {
     if (mic.recognition === rec) mic.recognition = null;
-    if (mic.started && !mic.blocked && !document.hidden) {
+    mic.needsRestart = true;
+    // Restart ONLY inside an open listening window (never while the
+    // teacher speaks), with backoff. Otherwise wait quietly until
+    // the next window opens — no beep, no cut-off teacher speech.
+    if (mic.started && !mic.blocked && !document.hidden && mic.window) {
       mic.restarts++;
-      setTimeout(startRecognition, 60); // immediate, minimal gap
+      const wait = mic.restartBackoffMs;
+      mic.restartBackoffMs = Math.min(2000, mic.restartBackoffMs * 1.6);
+      setTimeout(() => { if (mic.window) startRecognition(); }, wait);
     }
   };
-  try { rec.start(); mic.starts++; } catch (e) { mic.recognition = null; }
+  try {
+    rec.start(); mic.starts++; mic.needsRestart = false;
+    mic.restartBackoffMs = 350;
+  } catch (e) { mic.recognition = null; mic.needsRestart = true; }
 }
 
 async function startMicStream() {
@@ -158,7 +198,7 @@ async function startMicStream() {
       let sum = 0;
       for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
       const rms = Math.sqrt(sum / buf.length);
-      if (teacherSpeaking || !mic.window) {
+      if (!mic.window || !gate.accepts()) {
         mic.noiseFloor = mic.noiseFloor * 0.98 + Math.min(rms, 0.05) * 0.02;
         return;
       }
@@ -178,6 +218,7 @@ function startContinuousMic() {
 }
 function stopContinuousMic() {
   mic.started = false;
+  fadeBackground(0, 200);
   if (mic.recognition) { try { mic.recognition.abort(); } catch (e) {} mic.recognition = null; }
   if (mic.vadTimer) { clearInterval(mic.vadTimer); mic.vadTimer = null; }
   if (mic.stream) { mic.stream.getTracks().forEach((t) => t.stop()); mic.stream = null; }
@@ -195,26 +236,36 @@ window.addEventListener("pagehide", stopContinuousMic);
 function listenFor(step) {
   const timeoutMs = step.listenTimeoutMs || LISTEN.timeoutMs;
   return new Promise((resolve) => {
+    fadeBackground(0, 450); // completely off while listening
     document.body.classList.add("listening");
-    const w = { step, openedAt: Date.now(), heardText: "", voiceHeard: false,
-                correct: false, lastActivityAt: 0 };
+    const openedAt = Date.now();
+    // Child speech is accepted only after the grace period; the
+    // full listening window runs from that accept moment.
+    const acceptFrom = gate.acceptFrom(openedAt);
+    const w = { step, openedAt, acceptFrom, heardText: "",
+                voiceHeard: false, correct: false, lastActivityAt: 0 };
     mic.window = w;
+    // Recognition died earlier (e.g. during teacher speech):
+    // restart it now, once, for this window — not repeatedly.
+    if (mic.started && !mic.recognition && !mic.blocked) startRecognition();
     const tick = setInterval(() => {
       const now = Date.now();
-      const attempted = w.correct || w.voiceHeard || w.heardText.trim();
+      const attempted = w.correct || w.voiceHeard || !!w.heardText.trim();
       const childFinished = attempted && w.lastActivityAt &&
-        now - w.lastActivityAt >= 1200 && now - w.openedAt >= 900;
-      if (childFinished || now - w.openedAt >= timeoutMs) {
+        now - w.lastActivityAt >= 1200 && now - acceptFrom >= 900;
+      if (childFinished || now - acceptFrom >= timeoutMs) {
         clearInterval(tick);
         if (mic.window === w) mic.window = null;
         document.body.classList.remove("listening");
+        // Update-02: mashallah ONLY for a near-complete phrase.
+        // Partial / one word / wrong / unclear voice = attempt
+        // (re-teach + retry), never praise-and-done.
         let state = "silent";
-        if (w.correct) state = "correct";
-        else if (attempted) {
-          state = step.listenTarget &&
-            classifySpeech(w.heardText, step.listenTarget) === "correct"
-            ? "correct" : "attempt";
-        }
+        if (step.listenTarget) {
+          const cls = classifySpeech(w.heardText, step.listenTarget);
+          if (w.correct || cls === "correct") state = "correct";
+          else if (attempted) state = "attempt";
+        } else if (attempted) state = "attempt";
         resolve({ state });
       }
     }, 120);

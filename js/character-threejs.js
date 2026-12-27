@@ -568,20 +568,27 @@ function targetFor(state, p, t) {
     T.lean = sway * 0.035;
     T.twist = Math.sin(p * 2.6) * 0.05;
   } else if (state === 'listen') {
-    /* Visibly listening: lean in, head tilted, closed-mouth smile,
-       soft slow sway, hands gently forward. Distinct from speaking. */
-    T.liftL = 0.42 + Math.sin(p * 1.6) * 0.03;
-    T.liftR = 0.42 + Math.cos(p * 1.6) * 0.03;
-    T.fwdL = -0.42; T.fwdR = -0.42;
-    T.elbXL = -0.55; T.elbXR = -0.55;
-    T.headX = 0.16 + Math.sin(p * 1.1) * 0.02;
-    T.headY = Math.sin(p * 0.5) * 0.05;
-    T.headZ = 0.13 + Math.sin(p * 0.9) * 0.02;
-    T.mouth = 0;
-    T.rootX = Math.sin(p * 0.8) * 0.015;
-    T.rootY = 0.012 + Math.sin(p * 1.6) * 0.006;
-    T.lean = 0.045;
-    T.twist = 0.02;
+    /* CLEARLY listening (update-02, Hojaifa's phone feedback):
+       right hand cupped to her ear, ear/head leaned toward the
+       child, head tilted, closed-mouth smile, gentle nodding
+       sway. Unmistakably different from speaking. */
+    const nod = Math.sin(p * 1.7);
+    T.liftR = 2.02 + nod * 0.035;      /* right arm raised to ear */
+    T.fwdR = -0.34;
+    T.elbXR = -2.18 + nod * 0.05;      /* forearm folded, hand at ear */
+    T.elbZR = 0.38;
+    T.liftL = 0.34 + Math.sin(p * 1.6) * 0.03;
+    T.fwdL = -0.38;
+    T.elbXL = -0.62;
+    T.elbZL = -0.08;
+    T.headX = 0.13 + nod * 0.025;      /* lean in toward child */
+    T.headY = -0.20 + Math.sin(p * 0.5) * 0.04; /* ear turned to child */
+    T.headZ = -0.24 + Math.sin(p * 0.9) * 0.02; /* clear head tilt */
+    T.mouth = 0;                       /* closed-mouth smile */
+    T.rootX = 0.055 + Math.sin(p * 0.8) * 0.012; /* shift toward ear side */
+    T.rootY = 0.014 + Math.sin(p * 1.6) * 0.006;
+    T.lean = 0.085;
+    T.twist = -0.05;
   }
   return T;
 }

@@ -4,12 +4,14 @@
 // ONE uniform template for every teach item (salaam giving, salaam
 // reply, every dua), so behaviour can never drift between items:
 //   teach -> quiet 10s listen
-//     correct / close / partial / ANY child speech attempt
+//     near-complete correct phrase
 //       -> "মাশাল্লাহ" + teacher gently repeats the correct line
-//     only true silence
+//     partial / one word / wrong attempt (NOT mashallah)
+//       -> "আবার চেষ্টা করো" + teacher models it again -> ask
+//          -> quiet 10s listen -> correct: praise; else self-tell
+//     silence
 //       -> "আবার চেষ্টা করো" + ask again -> quiet 10s listen
-//         attempt -> praise + repeat
-//         still silent -> "আচ্ছা, আমি বলে দিচ্ছি" + teacher tells it
+//         correct -> praise; partial/silent -> teacher tells it
 //   Never scolds, never stuck, progress never gated on recognition.
 // Common lines (mashallah / retry / self-tell) are single shared
 // audio files reused by every item.
@@ -24,15 +26,20 @@ function teachItem({ id, target, teachLine, teachAudio, askLine, askAudio,
     { id: `${id}-teach`, type: "teach", line: teachLine, audio: teachAudio,
       event: "talk", poseHint: "talk", listen: true, listenTarget: target,
       attempt: 1, listenTimeoutMs: LISTEN_MS,
-      onCorrect: `${id}-praise`, onAttempt: `${id}-praise`,
+      onCorrect: `${id}-praise`, onAttempt: `${id}-reteach`,
       onSilent: `${id}-retry` },
+    { id: `${id}-reteach`, type: "prompt", line: "আবার চেষ্টা করো।",
+      audio: "audio/retry.mp3", event: "talk", poseHint: "talk",
+      pauseAfterMs: 250, next: `${id}-model` },
+    { id: `${id}-model`, type: "repeat", line: repeatLine, audio: repeatAudio,
+      event: "talk", poseHint: "talk", pauseAfterMs: 250, next: `${id}-ask` },
     { id: `${id}-retry`, type: "prompt", line: "আবার চেষ্টা করো।",
       audio: "audio/retry.mp3", event: "talk", poseHint: "talk",
       pauseAfterMs: 250, next: `${id}-ask` },
     { id: `${id}-ask`, type: "prompt", line: askLine, audio: askAudio,
       event: "talk", poseHint: "talk", listen: true, listenTarget: target,
       attempt: 2, listenTimeoutMs: LISTEN_MS,
-      onCorrect: `${id}-praise`, onAttempt: `${id}-praise`,
+      onCorrect: `${id}-praise`, onAttempt: `${id}-self`,
       onSilent: `${id}-self` },
     { id: `${id}-praise`, type: "praise", line: "মাশাল্লাহ!",
       audio: "audio/mashallah.mp3", event: "praise", poseHint: "celebrate",
@@ -56,20 +63,20 @@ export const LESSONS = [
     onCorrect: "glad", onAttempt: "glad", onSilent: "glad" },
   { id: "glad", type: "talk",
     line: "আলহামদুলিল্লাহ! তোমাকে দেখে আমার খুব ভালো লাগছে।",
-    audio: "audio/glad.mp3", event: "talk", poseHint: "talk",
+    audio: "audio/glad.mp3", event: "talk", poseHint: "talk", bgSound: true,
     pauseAfterMs: 500, next: "play-with-me" },
   { id: "play-with-me", type: "talk", line: "তুমি কি আমার সঙ্গে খেলবে?",
-    audio: "audio/play-with-me.mp3", event: "talk", poseHint: "talk",
+    audio: "audio/play-with-me.mp3", event: "talk", poseHint: "talk", bgSound: true,
     listen: true, listenAny: true, listenTimeoutMs: BRIEF_MS,
     onCorrect: "good-child", onAttempt: "good-child", onSilent: "good-child" },
   { id: "good-child", type: "talk", line: "তুমি খুব ভালো বাচ্চা।",
-    audio: "audio/good-child.mp3", event: "talk", poseHint: "talk",
+    audio: "audio/good-child.mp3", event: "talk", poseHint: "talk", bgSound: true,
     pauseAfterMs: 500, next: "fun-learn" },
   { id: "fun-learn", type: "talk", line: "আজ আমরা মজা করে শিখব।",
-    audio: "audio/fun-learn.mp3", event: "talk", poseHint: "talk",
+    audio: "audio/fun-learn.mp3", event: "talk", poseHint: "talk", bgSound: true,
     pauseAfterMs: 500, next: "lets-learn" },
   { id: "lets-learn", type: "talk", line: "চলো, আমরা কিছু শিখি।",
-    audio: "audio/lets-learn.mp3", event: "talk", poseHint: "talk",
+    audio: "audio/lets-learn.mp3", event: "talk", poseHint: "talk", bgSound: true,
     pauseAfterMs: 600, next: "give-salaam-teach" },
 
   ...teachItem({
