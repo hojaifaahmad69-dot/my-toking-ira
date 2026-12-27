@@ -22,14 +22,14 @@ export function createSegmentDetector(opts = {}) {
   const minMs = opts.minSegmentMs ?? FUN.minSegmentMs;
   const maxMs = opts.maxSegmentMs ?? FUN.maxSegmentMs;
   const quietMs = opts.quietEndMs ?? FUN.quietEndMs;
-  let noiseFloor = 0.012;
+  let noiseFloor = 0.006; // update-04: quieter start
   let active = false;
   let startedAt = 0;
   let lastLoudAt = 0;
   let peak = 0;
   return {
     feed(rms, now) {
-      const threshold = Math.max(0.032, noiseFloor * 3.0);
+      const threshold = Math.max(0.014, noiseFloor * 2.2); // update-04: catch quiet speech (vivo)
       const loud = rms > threshold;
       if (!active) {
         if (!loud) noiseFloor = noiseFloor * 0.97 + Math.min(rms, 0.05) * 0.03;
@@ -44,7 +44,7 @@ export function createSegmentDetector(opts = {}) {
       if (dur >= maxMs || now - lastLoudAt >= quietMs) {
         active = false;
         // Too short / too quiet = noise blip, not a child sound.
-        if (dur < minMs || peak < threshold * 1.15) return "noise";
+        if (lastLoudAt - startedAt < minMs || peak < threshold * 1.05) return "noise"; // loud part, not quiet tail
         return "end";
       }
       return null;

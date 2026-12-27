@@ -128,7 +128,7 @@ const mic = {
   needsRestart: false, restartBackoffMs: 350,
   noiseFloor: 0.012,
   // update-03 fun mode capture (memory only, discarded after repeat)
-  audioCtx: null, processor: null, detector: createSegmentDetector(),
+  audioCtx: null, processor: null, source: null, streamStarting: false, streamFailed: false, detector: createSegmentDetector(),
   ring: [], ringSamples: 0, segmentChunks: null, funWait: null,
 };
 window.__kidsTest = { mic, isNightAt, CONFIG, gate, bg };
@@ -184,22 +184,47 @@ function startRecognition() {
   } catch (e) { mic.recognition = null; mic.needsRestart = true; }
 }
 
-async function startMicStream() {
-  if (mic.stream || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+function ensureAudioCtx() {
+  // Update-04: create/resume INSIDE a tap gesture. A context created
+  // before any gesture stays "suspended" on Android Chrome and the
+  // ScriptProcessor never fires -> record never started (update-03 bug).
   try {
-    mic.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    if (!mic.audioCtx || mic.audioCtx.state === "closed") {
+      mic.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (mic.audioCtx.state === "suspended") mic.audioCtx.resume().catch(() => {});
+  } catch (e) {}
+  return mic.audioCtx;
+}
+
+async function startMicStream() {
+  if (mic.stream) {
+    // Already have mic: just wake the context + ensure capture attached.
+    const ctx = ensureAudioCtx();
+    if (ctx && CONFIG.funMode && !mic.processor && mic.source) startFunCapture(ctx, mic.source);
+    return;
+  }
+  if (mic.streamStarting) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+  mic.streamStarting = true;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      // noiseSuppression off: it was eating quiet child speech on vivo.
+      audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true },
     });
-    const ctx = mic.audioCtx && mic.audioCtx.state !== "closed"
-      ? mic.audioCtx
-      : new (window.AudioContext || window.webkitAudioContext)();
-    mic.audioCtx = ctx;
-    if (ctx.state === "suspended") { try { await ctx.resume(); } catch (e) {} }
-    const src = ctx.createMediaStreamSource(mic.stream);
+    mic.stream = stream; mic.streamFailed = false;
+    stream.getTracks().forEach((t) => { t.onended = () => {
+      if (mic.stream === stream) { mic.stream = null; mic.processor = null; mic.source = null; }
+    }; });
+    const ctx = ensureAudioCtx();
+    if (ctx && ctx.state === "suspended") { try { await ctx.resume(); } catch (e) {} }
+    const src = ctx.createMediaStreamSource(stream);
+    mic.source = src;
     mic.analyser = ctx.createAnalyser();
     mic.analyser.fftSize = 512;
     src.connect(mic.analyser);
-    if (CONFIG.funMode) startFunCapture(ctx, src);
+    if (CONFIG.funMode && !mic.processor) startFunCapture(ctx, src);
+    if (mic.vadTimer) clearInterval(mic.vadTimer);
     const buf = new Uint8Array(mic.analyser.fftSize);
     mic.vadTimer = setInterval(() => {
       if (!mic.analyser) return;
@@ -211,12 +236,15 @@ async function startMicStream() {
         mic.noiseFloor = mic.noiseFloor * 0.98 + Math.min(rms, 0.05) * 0.02;
         return;
       }
-      if (rms > Math.max(0.035, mic.noiseFloor * 3.2)) {
+      if (rms > Math.max(0.016, mic.noiseFloor * 2.4)) {
         mic.window.voiceHeard = true;
         mic.window.lastActivityAt = Date.now();
       }
     }, 90);
-  } catch (e) { /* VAD unavailable: transcript path still works */ }
+  } catch (e) {
+    // Update-04: do NOT swallow forever. Next tap retries.
+    mic.stream = null; mic.streamFailed = true;
+  } finally { mic.streamStarting = false; }
 }
 
 
@@ -414,9 +442,13 @@ async function funLoop() {
 }
 
 function startContinuousMic() {
-  if (mic.started) return;
-  mic.started = true;
-  if (!CONFIG.funMode) startRecognition(); // fun mode: no recognition, no beep
+  // Update-04: called on every tap too. Even if already "started",
+  // resume the context (gesture!) and retry a failed/missing stream.
+  ensureAudioCtx();
+  if (!mic.started) {
+    mic.started = true;
+    if (!CONFIG.funMode) startRecognition(); // fun mode: no recognition, no beep
+  }
   startMicStream();
 }
 function stopContinuousMic() {
@@ -425,7 +457,7 @@ function stopContinuousMic() {
   if (mic.recognition) { try { mic.recognition.abort(); } catch (e) {} mic.recognition = null; }
   if (mic.vadTimer) { clearInterval(mic.vadTimer); mic.vadTimer = null; }
   if (mic.stream) { mic.stream.getTracks().forEach((t) => t.stop()); mic.stream = null; }
-  mic.analyser = null;
+  mic.analyser = null; mic.source = null; mic.streamFailed = false;
   if (mic.processor) { try { mic.processor.disconnect(); } catch (e) {} mic.processor = null; }
   mic.segmentChunks = null; mic.ring = []; mic.ringSamples = 0;
   mic.detector.reset();

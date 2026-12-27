@@ -1,7 +1,16 @@
-# Kids Talking App — update-03 (2026-12-27)
+# Kids Talking App — update-04 (2026-12-27)
 
 ছোটদের talking teacher app। Screen-এ কোনো লেখা নেই, button দেখা যায় না।
 **বাচ্চার tap লাগবে না** — সব কথা, শোনা আর অপেক্ষা নিজে নিজে হবে।
+
+## update-04 — record চালু না হওয়ার fix
+
+Phone test-এ mic Allow দেওয়ার পরও record/repeat চালু হয়নি।
+কারণ: sound system (AudioContext) tap-এর আগে তৈরি হয়ে ঘুমিয়ে
+(suspended) ছিল, তাই শোনার অংশ চলতই না; আর mic একবার fail
+করলে আর চেষ্টা হতো না। এখন screen-এ tap করলেই sound system
+জেগে ওঠে, mic fail হলে আবার চেষ্টা হয়, আর আস্তে বললেও ধরে
+(noise suppression বন্ধ, শোনার মাত্রা কমানো)। বাকি সব update-03-এর মতোই।
 
 ## update-03 — repeat মজার mode (নতুন দিক: মজা আগে)
 
