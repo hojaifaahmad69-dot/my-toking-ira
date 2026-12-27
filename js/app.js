@@ -3,6 +3,7 @@ import { LISTEN, classifySpeech } from "../data/listen.js";
 import { CONFIG } from "../data/config.js";
 import { createConversation } from "./engine.js";
 import { createSpeechGate, backgroundVolumeFor } from "./brain.js";
+import { FUN, createSegmentDetector, createFunPlanner } from "./fun.js";
 import { createThreeTeacher } from "./character-threejs.js";
 
 const EMBEDDED = window.__EMBEDDED__ || null;
@@ -51,7 +52,7 @@ function preloadNext(step) {
 /* Update-02 strict gate: while teacher audio plays + 700ms grace
    after, ALL recognition/VAD input is discarded. Listening can
    never interrupt or be triggered by the teacher's own voice. */
-const gate = createSpeechGate(700);
+const gate = createSpeechGate(CONFIG.funMode ? 500 : 700);
 
 /* Very soft background sound: friendly-talk steps only, fades out
    before listening, completely off while listening / dua teaching. */
@@ -126,6 +127,9 @@ const mic = {
   analyser: null, starts: 0, restarts: 0, window: null, vadTimer: null,
   needsRestart: false, restartBackoffMs: 350,
   noiseFloor: 0.012,
+  // update-03 fun mode capture (memory only, discarded after repeat)
+  audioCtx: null, processor: null, detector: createSegmentDetector(),
+  ring: [], ringSamples: 0, segmentChunks: null, funWait: null,
 };
 window.__kidsTest = { mic, isNightAt, CONFIG, gate, bg };
 
@@ -186,11 +190,16 @@ async function startMicStream() {
     mic.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = mic.audioCtx && mic.audioCtx.state !== "closed"
+      ? mic.audioCtx
+      : new (window.AudioContext || window.webkitAudioContext)();
+    mic.audioCtx = ctx;
+    if (ctx.state === "suspended") { try { await ctx.resume(); } catch (e) {} }
     const src = ctx.createMediaStreamSource(mic.stream);
     mic.analyser = ctx.createAnalyser();
     mic.analyser.fftSize = 512;
     src.connect(mic.analyser);
+    if (CONFIG.funMode) startFunCapture(ctx, src);
     const buf = new Uint8Array(mic.analyser.fftSize);
     mic.vadTimer = setInterval(() => {
       if (!mic.analyser) return;
@@ -210,10 +219,204 @@ async function startMicStream() {
   } catch (e) { /* VAD unavailable: transcript path still works */ }
 }
 
+
+/* ---------- Update-03 repeat-back FUN mode ----------
+   One mic stream, NO SpeechRecognition (no beep/restart), no
+   correct/wrong. Child sound is captured in memory only, played
+   back pitch-shifted once, then discarded. Never saved/logged/
+   uploaded. Mic input is fully gated while the teacher speaks or
+   repeats (+500ms grace), so there is no echo loop. */
+function startFunCapture(ctx, src) {
+  // ScriptProcessor: deprecated but the most reliable capture path
+  // on Android Chrome + Capacitor WebView for this simple job.
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  mic.processor = proc;
+  const mute = ctx.createGain(); mute.gain.value = 0;
+  src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+  const ringMax = Math.floor(ctx.sampleRate * 0.45); // pre-roll
+  proc.onaudioprocess = (e) => {
+    if (document.hidden) return;
+    const data = e.inputBuffer.getChannelData(0);
+    let sum = 0;
+    for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+    const rms = Math.sqrt(sum / data.length);
+    if (!gate.accepts() || !mic.funWait) {
+      // Teacher speaking / repeating / grace: discard everything.
+      mic.detector.reset(); mic.segmentChunks = null;
+      mic.ring = []; mic.ringSamples = 0;
+      return;
+    }
+    const copy = new Float32Array(data);
+    mic.ring.push(copy); mic.ringSamples += copy.length;
+    while (mic.ringSamples > ringMax && mic.ring.length > 1) {
+      mic.ringSamples -= mic.ring.shift().length;
+    }
+    if (mic.segmentChunks) mic.segmentChunks.push(copy);
+    const ev = mic.detector.feed(rms, Date.now());
+    if (ev === "start") {
+      mic.segmentChunks = mic.ring.slice(); // include pre-roll
+      document.body.classList.add("hearing");
+    } else if (ev === "end" || ev === "noise") {
+      document.body.classList.remove("hearing");
+      const chunks = mic.segmentChunks; mic.segmentChunks = null;
+      mic.ring = []; mic.ringSamples = 0;
+      if (ev === "end" && mic.funWait) {
+        const w = mic.funWait; mic.funWait = null; clearTimeout(w.timer);
+        w.resolve({ chunks, sampleRate: ctx.sampleRate });
+      }
+    }
+  };
+}
+
+function waitForChildSound(timeoutMs) {
+  return new Promise((resolve) => {
+    fadeBackground(0, 450); // bg completely off while listening
+    document.body.classList.add("listening");
+    const done = (v) => {
+      document.body.classList.remove("listening");
+      document.body.classList.remove("hearing");
+      resolve(v);
+    };
+    const timer = setTimeout(() => {
+      if (mic.funWait && mic.funWait.timer === timer) mic.funWait = null;
+      mic.detector.reset(); mic.segmentChunks = null;
+      done(null); // silence
+    }, timeoutMs);
+    mic.funWait = { timer, resolve: done };
+  });
+}
+
+async function playRepeat(segment) {
+  const ctx = mic.audioCtx;
+  if (!ctx || !segment || !segment.chunks || !segment.chunks.length) return;
+  const total = segment.chunks.reduce((n, c) => n + c.length, 0);
+  if (!total) return;
+  const buffer = ctx.createBuffer(1, total, segment.sampleRate);
+  const out = buffer.getChannelData(0);
+  let off = 0, peak = 0;
+  for (const c of segment.chunks) {
+    out.set(c, off); off += c.length;
+    for (let i = 0; i < c.length; i++) peak = Math.max(peak, Math.abs(c[i]));
+  }
+  segment.chunks = null; // discard child audio right after copying
+  if (ctx.state === "suspended") { try { await ctx.resume(); } catch (e) {} }
+  fadeBackground(0, 200);
+  gate.beginSpeaking();
+  character.onEvent("praise");
+  character.burstStars(10);
+  character.setSpeaking(true);
+  await new Promise((resolve) => {
+    const srcNode = ctx.createBufferSource();
+    srcNode.buffer = buffer;
+    srcNode.playbackRate.value = CONFIG.repeatPitch || 1.35; // pitch up = fun
+    const gain = ctx.createGain();
+    gain.gain.value = peak > 0 ? Math.min(3, 0.9 / peak) : 1;
+    srcNode.connect(gain); gain.connect(ctx.destination);
+    let done = false;
+    const finish = () => { if (!done) { done = true; resolve(); } };
+    srcNode.onended = finish;
+    setTimeout(finish, (total / segment.sampleRate) * 1000 + 1500);
+    try { srcNode.start(); } catch (e) { finish(); }
+  });
+  character.setSpeaking(false);
+  gate.endSpeaking(); // +500ms grace, no echo loop
+}
+
+// Original synthesized fun sounds (no copied audio): pop / chime.
+async function playFunSound(kind) {
+  const ctx = mic.audioCtx;
+  if (!ctx) return;
+  if (ctx.state === "suspended") { try { await ctx.resume(); } catch (e) {} }
+  gate.beginSpeaking();
+  character.onEvent("praise"); character.burstStars(8);
+  const notes = kind === "pop" ? [520, 780] : [660, 880, 1100];
+  const t0 = ctx.currentTime + 0.02;
+  notes.forEach((f, i) => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = "sine";
+    o.frequency.setValueAtTime(f, t0 + i * 0.13);
+    o.frequency.exponentialRampToValueAtTime(f * 1.4, t0 + i * 0.13 + 0.11);
+    g.gain.setValueAtTime(0.0001, t0 + i * 0.13);
+    g.gain.exponentialRampToValueAtTime(0.16, t0 + i * 0.13 + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + i * 0.13 + 0.16);
+    o.connect(g); g.connect(ctx.destination);
+    o.start(t0 + i * 0.13); o.stop(t0 + i * 0.13 + 0.18);
+  });
+  await new Promise((r) => setTimeout(r, notes.length * 130 + 220));
+  gate.endSpeaking();
+}
+
+let tapWaitResolve = null;
+async function playStepById(id) {
+  const step = byId.get(id);
+  if (!step) return;
+  character.onEvent(step.event, step);
+  if (step.stars) character.burstStars(step.stars);
+  preloadNext(step);
+  character.setSpeaking(true);
+  try { await playAudio(step); }
+  catch (err) {
+    character.setSpeaking(false);
+    if (err && err.name === "NotAllowedError") {
+      // Autoplay blocked: one parent tap starts her (stars show).
+      await new Promise((r) => { tapWaitResolve = r; });
+      character.setSpeaking(true);
+      try { await playAudio(step); } catch (e) {}
+    }
+  }
+  character.setSpeaking(false);
+  await new Promise((r) => setTimeout(r, step.pauseAfterMs || 350));
+}
+
+async function funTeachMoment(item) {
+  await playStepById(`${item}-teach`);
+  character.onEvent("listen");
+  const seg = await waitForChildSound(FUN.teachListenMs);
+  const result = planner.onTeachResult(!!seg);
+  if (result.action === "praise-repeat") {
+    await playRepeat(seg);              // fun repeat of any attempt
+    await playStepById(`${item}-praise`); // mashallah
+    await playStepById(`${item}-repeat`); // correct line, gently
+  } else {
+    await playStepById(`${item}-repeat`); // she happily says it herself
+  }
+}
+
+const planner = createFunPlanner({ startedAt: Date.now() });
+let funRunning = false;
+async function funLoop() {
+  if (funRunning) return;
+  funRunning = true;
+  // Short friendly opening, then unlimited fun.
+  await playStepById("salaam");
+  await playStepById("glad");
+  await playStepById("fun-learn");
+  let silenceCount = 0;
+  while (CONFIG.funMode) {
+    while (document.hidden) await new Promise((r) => setTimeout(r, 800));
+    character.onEvent("listen");
+    const seg = await waitForChildSound(FUN.silenceFunMs);
+    if (seg) {
+      silenceCount = 0;
+      const plan = planner.onSound(Date.now());
+      await playRepeat(seg);
+      if (plan.praise) await playStepById("give-salaam-praise");
+      if (plan.action === "repeat-then-teach") await funTeachMoment(plan.item);
+    } else {
+      silenceCount++;
+      const plan = planner.onSilence(Date.now());
+      if (plan.action === "teach") await funTeachMoment(plan.item);
+      else if (silenceCount % 3 === 0) await playStepById("play-with-me");
+      else await playFunSound(silenceCount % 2 ? "chime" : "pop");
+    }
+  }
+  funRunning = false;
+}
+
 function startContinuousMic() {
   if (mic.started) return;
   mic.started = true;
-  startRecognition();
+  if (!CONFIG.funMode) startRecognition(); // fun mode: no recognition, no beep
   startMicStream();
 }
 function stopContinuousMic() {
@@ -223,6 +426,11 @@ function stopContinuousMic() {
   if (mic.vadTimer) { clearInterval(mic.vadTimer); mic.vadTimer = null; }
   if (mic.stream) { mic.stream.getTracks().forEach((t) => t.stop()); mic.stream = null; }
   mic.analyser = null;
+  if (mic.processor) { try { mic.processor.disconnect(); } catch (e) {} mic.processor = null; }
+  mic.segmentChunks = null; mic.ring = []; mic.ringSamples = 0;
+  mic.detector.reset();
+  if (mic.funWait) { const w = mic.funWait; mic.funWait = null; clearTimeout(w.timer); w.resolve(null); }
+  if (mic.audioCtx && mic.audioCtx.state === "running") mic.audioCtx.suspend().catch(() => {});
 }
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) stopContinuousMic();
@@ -281,10 +489,12 @@ const conversation = createConversation({
 });
 let conversationStarted = false;
 function handleTap() {
-  // Stars only; never advances. One parent tap may be needed if the
-  // browser blocked autoplay/mic at the very start.
+  // Stars + fun pop only; never required, never advances a lesson.
+  // One parent tap may be needed if autoplay/mic was blocked.
   startContinuousMic();
-  conversation.tap();
+  if (tapWaitResolve) { const r = tapWaitResolve; tapWaitResolve = null; r(); }
+  if (CONFIG.funMode) { character.tapFeedback(10); if (!gate.speaking && !mic.segmentChunks) playFunSound("pop"); }
+  else conversation.tap();
 }
 if (CONFIG.showFlowerButton) {
   document.body.classList.add("show-flower");
@@ -299,7 +509,8 @@ document.addEventListener("keydown", handleTap);
 function begin() {
   conversationStarted = true;
   startContinuousMic(); // once, for the whole session
-  conversation.start(); // salaam first
+  if (CONFIG.funMode) funLoop(); // salaam, then repeat-back fun
+  else conversation.start(); // update-02 behaviour (revert)
 }
 if (CONFIG.salaamFirst) begin();
 else setTimeout(begin, 350);

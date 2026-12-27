@@ -99,3 +99,7 @@
     body.listening::before { animation: none; }
     #night { transition: none; }
   }
+
+  /* Update-03: child is making a sound right now — glow grows. */
+  body.listening.hearing::before { animation-duration: .55s; opacity: 1; }
+  body.listening.hearing::after { animation-duration: .4s; }
