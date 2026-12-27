@@ -1,6 +1,6 @@
 # Kids Talking App
 
-ছোটদের talking teacher app। Screen-এ কোনো লেখা নেই, একটা flower button আছে।
+ছোটদের talking teacher app। Screen-এ কোনো লেখা নেই, কোনো button দেখা যায় না।
 **বাচ্চার tap লাগবে না** — সব কথা, শোনা আর অপেক্ষা নিজে নিজে হবে। Flower-এ tap করলে শুধু তারা (stars) আসবে, কথা এগিয়ে যাবে না।
 
 ## এখন যা হবে
@@ -12,7 +12,7 @@
 5. তারপর দোয়া: "খাবারের শুরুতে বিসমিল্লাহ পড়তে হয়।" বলে শুনবে।
 6. চুপ থাকলে বলবে, "বলো, দোয়াটা আবার বলো।" ঠিক বললে "মাশাল্লাহ!" না পারলে নিজে দোয়াটা বলে দেবে।
 
-শোনার সময় flower-টা জ্বলজ্বল করবে। বাচ্চার কণ্ঠ বা কথা app save করে না।
+শোনার সময় ছোট্ট একটা dot জ্বলজ্বল করবে। বাচ্চার কণ্ঠ বা কথা app save করে না।
 
 ## GitHub-এ upload করার নিয়ম (এই update)
 
@@ -57,3 +57,27 @@ Live link: https://hojaifaahmad69-dot.github.io/my-toking-ira/
 - `data/listen.js` — কোন শব্দ শুনলে ঠিক/চেষ্টা ধরবে
 - `audio/` — সব voice file
 - `assets/` — background ছবি
+
+## Approved dua list for later batch (not added yet)
+1. Eating start — বিসমিল্লাহ
+2. Eating end — আলহামদুলিল্লাহ
+3. Sleep
+4. Waking — full wording: “আলহামদুলিল্লাহিল্লাজি আহইয়ানা বাদা মা আমাতানা ওয়া ইলাইহিন নুশুর।” (do not shorten)
+5. Bathroom enter
+6. Bathroom exit
+7. Leave home
+8. Enter home
+9. Sneeze
+10. Drinking
+
+## Recap / Revert switches (সব switch এক জায়গায়)
+
+File: `data/config.js` — শুধু এই file-এ true/false বদলে GitHub-এ এই একটা file upload করলেই revert হবে।
+
+| Switch | এখন (default) | Revert করতে |
+|---|---|---|
+| `loopScript` | `true` — পুরো script loop হবে | `false` — script শেষে থামবে, loop হবে না |
+| `showFlowerButton` | `false` — flower button লুকানো | `true` — flower button আবার দেখা যাবে |
+| `salaamFirst` | `true` — salaam preload, সবার আগে শোনা যাবে, mic salaam-এর পরে | `false` — আগের startup (350ms দেরি, preload নেই) |
+
+উদাহরণ: button ফিরিয়ে আনতে `showFlowerButton: false` বদলে `showFlowerButton: true` করে `data/config.js` upload করো।

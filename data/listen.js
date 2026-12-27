@@ -5,7 +5,7 @@ export const LISTEN = {
   lang: "bn-BD",
   timeoutMs: 8000,
   targets: {
-    salaam: {
+    "salaam-reply": {
       accepted: [
         "ওয়া আলাইকুমুস সালাম", "ওয়ালাইকুমুস সালাম", "ওয়ালাইকুমুসসালাম",
         "ওয়া আলাইকুম সালাম", "ওয়ালাইকুম সালাম", "আলাইকুমুস সালাম",
@@ -13,6 +13,13 @@ export const LISTEN = {
         "wa alaikumus salam", "alaikum assalam"
       ],
       partial: ["সালাম", "আলাইকুম", "ওয়ালাইকুম", "assalam", "alaikum", "salam", "السلام"]
+    },
+    "give-salaam": {
+      accepted: [
+        "আসসালামু আলাইকুম", "আসসালামুআলাইকুম", "সালামু আলাইকুম",
+        "السلام عليكم", "assalamu alaikum", "assalamualaikum", "salamu alaikum"
+      ],
+      partial: ["সালাম", "আলাইকুম", "assalam", "alaikum", "salam", "السلام"]
     },
     bismillah: {
       accepted: [

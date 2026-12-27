@@ -10,7 +10,7 @@
 
 import { decideNext } from "./brain.js";
 
-export function createConversation({ lessons, startId, character, playAudio, listenFor, cancelListen, onLine, onHint }) {
+export function createConversation({ lessons, startId, character, playAudio, listenFor, cancelListen, onLine, onHint, loopScript = true }) {
   const byId = new Map(lessons.map((step) => [step.id, step]));
   let mode = "ready"; // ready | speaking | listening | finished | autoplay-pending
   let listenToken = 0;
@@ -78,22 +78,22 @@ export function createConversation({ lessons, startId, character, playAudio, lis
       try { result = await listenFor(step); } catch (err) { result = { state: "silent" }; }
       if (token !== listenToken || mode !== "listening") return;
       const decision = decideNext(step, result);
-      if (decision.nextId) playStep(decision.nextId, true);
-      else { mode = "finished"; scheduleIdleAttract(); }
+      if (decision.nextId && (loopScript || decision.nextId !== startId)) playStep(decision.nextId, true);
+      else if (loopScript) pauseTimer = setTimeout(() => playStep(startId, true), 3500);
+      else { mode = "finished"; character.onEvent("idle"); scheduleIdleAttract(); }
       return;
     }
 
-    if (step.next) {
-      // Short pause in the same pose, then the next line by herself.
+    if (step.next && (loopScript || step.next !== startId)) {
       pauseTimer = setTimeout(() => playStep(step.next, false), step.pauseAfterMs || 900);
       return;
     }
-    mode = "finished";
-    if (onHint) onHint("replay");
-    settleTimer = setTimeout(() => {
-      if (mode === "finished") character.onEvent("idle");
-    }, 400);
-    scheduleIdleAttract();
+    if (!loopScript) { // revert: script ends, teacher idles, no loop
+      mode = "finished"; character.onEvent("idle"); scheduleIdleAttract(); return;
+    }
+    mode = "loop-pause";
+    character.onEvent("idle");
+    pauseTimer = setTimeout(() => playStep(startId, true), 3500);
   }
 
   function tap() {

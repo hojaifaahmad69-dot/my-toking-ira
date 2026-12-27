@@ -32,43 +32,34 @@
     outline: none;
     cursor: pointer;
   }
-  /* One big flower button for little fingers: bottom center,
-     gently pulsing while she waits for the next tap. */
-  #tapBtn {
+  /* Flower button hidden at Hojaifa's request. Listening is shown
+     only by a small soft dot; it is not a button and needs no tap. */
+  #tapBtn { display: none !important; }
+  body.show-flower #tapBtn {
+    display: block !important; position: fixed; left: 50%;
+    bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%); z-index: 3;
+    width: clamp(88px,24vw,112px); height: clamp(88px,24vw,112px);
+    padding:0; border:0; background:none; cursor:pointer;
+    filter: drop-shadow(0 5px 12px rgba(163,40,127,.28));
+  }
+  body.show-flower #tapBtn svg { display:block; width:100%; height:100%; animation: flowerPulse 1.8s ease-in-out infinite; }
+  body.show-flower.listening #tapBtn svg { animation-duration:.9s; }
+  body.show-flower.listening::after { display:none; }
+  @keyframes flowerPulse { 0%,100%{transform:scale(1)} 50%{transform:scale(1.07)} }
+  body.listening::after {
+    content: "";
     position: fixed;
     left: 50%;
-    bottom: calc(66px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
-    transform: translateX(-50%);
-    z-index: 3;
-    width: clamp(88px, 24vw, 112px);
-    height: clamp(88px, 24vw, 112px);
-    padding: 0;
-    border: 0;
-    background: none;
-    cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
-    touch-action: manipulation;
-    filter: drop-shadow(0 5px 12px rgba(163, 40, 127, 0.28));
-  }
-  /* Pulse the flower itself; the tap target stays still. */
-  #tapBtn svg { animation: flowerPulse 1.8s ease-in-out infinite; }
-  #tapBtn:active svg { animation: none; transform: scale(0.92); }
-  body.speaking #tapBtn { opacity: 0.75; }
-  body.speaking #tapBtn svg { animation: none; }
-  body.listening #tapBtn svg { animation: flowerPulse 0.9s ease-in-out infinite; }
-  @keyframes flowerPulse {
-    0%, 100% { transform: scale(1); }
-    50% { transform: scale(1.07); }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    #tapBtn svg { animation: none; }
-  }
-  #tapBtn::before {
-    content: "";
-    position: absolute;
-    inset: -14%;
+    bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+    width: 14px; height: 14px;
+    margin-left: -7px;
     border-radius: 50%;
-    background: radial-gradient(circle, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0) 68%);
+    background: rgba(255,255,255,0.9);
+    box-shadow: 0 0 0 6px rgba(239,111,174,0.35), 0 0 18px rgba(239,111,174,0.65);
+    animation: listenDot 0.9s ease-in-out infinite;
+    pointer-events: none;
+    z-index: 3;
   }
-  #tapBtn svg { position: relative; display: block; width: 100%; height: 100%; }
-
+  @keyframes listenDot { 0%,100% { transform: scale(1); opacity:.75; } 50% { transform: scale(1.25); opacity:1; } }
+  @media (prefers-reduced-motion: reduce) { body.listening::after { animation: none; } }

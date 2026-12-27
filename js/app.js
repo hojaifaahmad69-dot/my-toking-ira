@@ -1,5 +1,6 @@
 import { LESSONS, START_ID } from "../data/lessons.js";
 import { LISTEN, classifySpeech } from "../data/listen.js";
+import { CONFIG } from "../data/config.js";
 import { createConversation } from "./engine.js";
 import { createThreeTeacher } from "./character-threejs.js";
 
@@ -8,11 +9,15 @@ const EMBEDDED = window.__EMBEDDED__ || null;
 
 
 let currentAudio = null;
+// salaamFirst switch: preload salaam so it is first audible line.
+const salaamAudio = new Audio((EMBEDDED && EMBEDDED.audio.salaam) || "audio/salaam.mp3");
+if (CONFIG.salaamFirst) { salaamAudio.preload = "auto"; try { salaamAudio.load(); } catch (err) {} }
 
 function playAudio(step) {
   return new Promise((resolve, reject) => {
     const src = (EMBEDDED && EMBEDDED.audio[step.id]) || step.audio;
-    const audio = new Audio(src);
+    const audio = step.id === "salaam" ? salaamAudio : new Audio(src);
+    try { audio.currentTime = 0; } catch (err) {}
     audio.preload = "auto";
     currentAudio = audio;
     let done = false;
@@ -25,7 +30,12 @@ function playAudio(step) {
       resolve();
     };
     audio.onended = finish;
-    audio.onerror = finish;
+    audio.onerror = () => {
+      if (CONFIG.salaamFirst && step.id === "salaam" && !done) {
+        done = true; clearTimeout(safety);
+        const e = new Error("salaam audio not ready"); e.name = "NotAllowedError"; reject(e);
+      } else finish();
+    };
     let played;
     try {
       played = audio.play();
@@ -50,27 +60,11 @@ function playAudio(step) {
 
 // Listening: Web Speech API, bn-BD. Transcript checked in memory only;
 // never saved, sent, or logged by our code. NO tap fallback/advance:
-// she listens the full capped window (flower pulses), transient errors
+// she listens the full capped window (small dot pulses), transient errors
 // retry, permission/service blocks simply wait, and the brain then
 // prompts/reteaches/moves on by itself. Progress is never gated.
 let activeRecognition = null;
 let cancelActiveListen = null;
-let micRequestPending = false;
-let micRequested = false;
-
-// Only used if autoplay was blocked and a parent taps once to start:
-// ask mic permission in that gesture, stop tracks immediately.
-// Denied/unavailable is fine: she still speaks, waits, and moves on.
-async function requestMicPermission() {
-  try {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    stream.getTracks().forEach((track) => track.stop());
-    return true;
-  } catch (err) {
-    return false;
-  }
-}
 
 function listenFor(step) {
   const timeoutMs = (step && step.listenTimeoutMs) || LISTEN.timeoutMs;
@@ -169,24 +163,29 @@ const conversation = createConversation({
   playAudio,
   listenFor,
   cancelListen,
+  loopScript: CONFIG.loopScript,
 });
 
-async function handleTap() {
-  // Child tap = stars only, never advance. Only if the browser blocked
-  // autoplay does one parent tap also unlock sound + microphone.
-  if (conversation.mode === "autoplay-pending" && !micRequested) {
-    micRequested = true;
-    micRequestPending = true;
-    try { await requestMicPermission(); } finally { micRequestPending = false; }
-  }
+function handleTap() {
+  // Stars only. If autoplay was blocked, one parent interaction anywhere
+  // starts salaam immediately; microphone is requested only later, by
+  // recognition after salaam, never before it.
   conversation.tap();
 }
 
-document.getElementById("tapBtn").addEventListener("click", (e) => {
-  e.preventDefault();
-  handleTap();
-});
+// showFlowerButton switch: button element only exists when shown.
+if (CONFIG.showFlowerButton) {
+  document.body.classList.add("show-flower");
+  const btn = document.createElement("button");
+  btn.id = "tapBtn"; btn.type = "button"; btn.setAttribute("aria-label", "");
+  btn.innerHTML = '<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="28" r="17" fill="#ef6fae"/><circle cx="72" cy="44" r="17" fill="#ef6fae"/><circle cx="64" cy="69" r="17" fill="#ef6fae"/><circle cx="36" cy="69" r="17" fill="#ef6fae"/><circle cx="28" cy="44" r="17" fill="#ef6fae"/><circle cx="50" cy="50" r="18" fill="#ffc94d"/></svg>';
+  document.body.appendChild(btn);
+}
+document.addEventListener("pointerdown", handleTap, { passive: true });
+document.addEventListener("keydown", handleTap);
 
-// Opening: salaam by herself, then she listens for the reply.
-// If sound is blocked, she keeps waving; one parent tap starts her.
-setTimeout(() => conversation.start(), 350);
+// Opening: salaam immediately by herself, then she listens for the reply.
+// No mic permission/recognition or other lesson comes before salaam.
+// If browser blocks autoplay, one parent interaction anywhere starts salaam.
+if (CONFIG.salaamFirst) conversation.start();
+else setTimeout(() => conversation.start(), 350); // old startup (revert)
